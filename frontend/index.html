@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Blocktrix</title>
+<style>
+:root{--bg:#0d1117;--card:#161b22;--line:#30363d;--fg:#e6edf3;--mut:#8b949e;--acc:#58a6ff;--ok:#3fb950;--bad:#f85149;--warn:#d29922}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+header{padding:16px 24px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}
+h1{margin:0;font-size:20px}h1 span{color:var(--acc)}main{max-width:960px;margin:24px auto;padding:0 16px;display:grid;gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px}
+h2{margin:0 0 10px;font-size:16px}input,button{font:inherit;padding:8px 10px;border-radius:6px;border:1px solid var(--line);background:#0d1117;color:var(--fg)}
+button{background:var(--acc);color:#04111f;border:0;cursor:pointer;font-weight:600}button.sec{background:#21262d;color:var(--fg);border:1px solid var(--line)}
+button.danger{background:var(--bad);color:#fff}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}
+.badge{padding:2px 8px;border-radius:99px;font-size:12px;border:1px solid var(--line)}.pending{color:var(--warn)}.opened{color:var(--ok)}.revoked{color:var(--bad)}
+.tl{border-left:2px solid var(--line);margin-left:8px;padding-left:16px}.ev{margin:10px 0;position:relative}.ev:before{content:"";position:absolute;left:-23px;top:6px;width:10px;height:10px;border-radius:50%;background:var(--acc)}
+.ev.bad:before{background:var(--bad)}.ev.REVOKE:before{background:var(--warn)}.ev.OPEN:before,.ev.good:before{background:var(--ok)}
+small,.mut{color:var(--mut)}code{font-size:12px;color:var(--mut);word-break:break-all}#msg{position:fixed;bottom:16px;right:16px;max-width:360px}
+.hidden{display:none}
+</style></head><body>
+<header><h1>Block<span>trix</span> <small>— encrypted sharing · integrity proof · revocable access</small></h1>
+<div class="row"><div id="who" class="mut"></div><button id="logout" class="sec hidden" onclick="logout()">Log out</button></div></header>
+<main>
+<section class="card" id="auth"><h2>Sign in / Register</h2>
+<div class="row"><input id="u" placeholder="username"><input id="p" type="password" placeholder="password (8+ chars)">
+<button onclick="login()">Login</button><button class="sec" onclick="register()">Register</button></div></section>
+
+<div id="app" class="hidden" style="display:grid;gap:16px">
+<section class="card"><h2>Upload &amp; encrypt</h2>
+<div class="row"><input type="file" id="f"><button onclick="upload()">Encrypt &amp; upload</button></div></section>
+
+<section class="card"><h2>My files (sender)</h2><div id="owned"></div></section>
+<section class="card"><h2>Shared by me</h2><div id="sent"></div></section>
+<section class="card"><h2>Inbox (receiver)</h2><div id="inbox"></div></section>
+<section class="card"><h2>Tamper Timeline <small id="tlname"></small></h2><div id="tl" class="tl mut">Select a file's “Timeline” button.</div></section>
+<section class="card"><h2>Ledger integrity</h2><div class="row"><button class="sec" onclick="chain()">Verify blockchain</button><span id="chain"></span></div></section>
+</div></main><div id="msg" class="card hidden"></div>
+<script>
+let T=localStorage.getItem('bt'), P='';const $=i=>document.getElementById(i);
+const h=()=>({'Authorization':'Bearer '+T,'Content-Type':'application/json'});
+function say(t,c){const m=$('msg');m.textContent=t;m.style.borderColor=c||'var(--line)';m.classList.remove('hidden');setTimeout(()=>m.classList.add('hidden'),5000)}
+async function j(url,o){const r=await fetch(url,o);let d={};try{d=await r.json()}catch(e){}return [r,d]}
+async function register(){const [r,d]=await j('/api/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:$('u').value,password:$('p').value})});say(r.ok?'Registered. Now log in.':d.error,r.ok?'var(--ok)':'var(--bad)')}
+async function login(){const [r,d]=await j('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:$('u').value,password:$('p').value})});
+ if(!r.ok)return say(d.error,'var(--bad)');T=d.token;P=$('p').value;localStorage.setItem('bt',T);localStorage.setItem('bu',d.username);start()}
+function start(){if(!T)return;$('auth').classList.add('hidden');$('app').classList.remove('hidden');$('logout').classList.remove('hidden');$('who').textContent='Signed in as '+localStorage.getItem('bu');load()}
+function logout(){T='';P='';localStorage.removeItem('bt');localStorage.removeItem('bu');location.reload()}
+function passwordForAction(){if(P)return P;P=prompt('Enter your account password to continue:')||'';return P}
+async function upload(){const f=$('f').files[0];if(!f)return say('Choose a file');const fd=new FormData();fd.append('file',f);
+ const r=await fetch('/api/upload',{method:'POST',headers:{'Authorization':'Bearer '+T},body:fd});const d=await r.json();
+ say(r.ok?'Encrypted. SHA-256 anchored in block #'+d.block:d.error,r.ok?'var(--ok)':'var(--bad)');load()}
+async function load(){const [r,d]=await j('/api/files',{headers:h()});if(r.status==401){logout();return}
+ $('owned').innerHTML=d.owned.map(f=>`<div class="row"><b>#${f.id} ${esc(f.name)}</b><small>${f.size} B</small><code>${f.sha256.slice(0,16)}…</code>
+ <button class="sec" onclick="shr(${f.id})">Share</button><button class="sec" onclick="ver(${f.id})">Verify</button><button class="sec" onclick="tl(${f.id},'${esc(f.name)}')">Timeline</button>
+ <button class="sec" onclick="tamper(${f.id})" title="demo only">Simulate tamper</button></div>`).join('')||'<span class="mut">No files yet.</span>';
+ $('sent').innerHTML=d.sent.map(s=>`<div class="row">file #${s.file_id} → <b>${esc(s.receiver)}</b> <span class="badge ${s.status}">${s.status}</span>
+ ${s.status=='pending'?`<button class="danger" onclick="rev(${s.id})">Revoke access</button>`:''}</div>`).join('')||'<span class="mut">Nothing shared.</span>';
+ $('inbox').innerHTML=d.inbox.map(s=>`<div class="row"><b>${esc(s.name)}</b> from ${esc(s.sender)} <span class="badge ${s.status}">${s.status}</span>
+ <button onclick="dl(${s.id})">Verify &amp; open</button><button class="sec" onclick="tl(${s.file_id},'${esc(s.name)}')">Timeline</button></div>`).join('')||'<span class="mut">Inbox empty.</span>'}
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function shr(id){const to=prompt('Share with (username):');if(!to)return;const [r,d]=await j('/api/share',{method:'POST',headers:h(),body:JSON.stringify({file_id:id,receiver:to,password:passwordForAction()})});say(r.ok?'Shared (AES key wrapped with receiver RSA key)':d.error,r.ok?'var(--ok)':'var(--bad)');load()}
+async function rev(id){const [r,d]=await j('/api/revoke',{method:'POST',headers:h(),body:JSON.stringify({share_id:id})});say(r.ok?'Access revoked — key destroyed':d.error,r.ok?'var(--warn)':'var(--bad)');load()}
+async function ver(id){const [r,d]=await j('/api/verify/'+id,{headers:h()});say(d.status||d.error,d.status=='VERIFIED'?'var(--ok)':'var(--bad)')}
+async function tamper(id){await j('/api/demo/tamper/'+id,{method:'POST',headers:h()});say('Stored ciphertext modified (demo)','var(--warn)')}
+async function dl(id){const r=await fetch('/api/download/'+id,{method:'POST',headers:h(),body:JSON.stringify({password:passwordForAction()})});
+ if(!r.ok){const d=await r.json();say((d.error||'Error')+(d.message?' — '+d.message:''),'var(--bad)');return load()}
+ const cd=r.headers.get('Content-Disposition')||'';const name=(cd.match(/filename=\"?([^\";]+)/)||[])[1]||'file';
+ const b=await r.blob(),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;a.click();say('Verified ✔ and opened','var(--ok)');load()}
+async function tl(id,n){$('tlname').textContent='— '+n;const [r,d]=await j('/api/timeline/'+id,{headers:h()});
+ $('tl').innerHTML=d.events.map(e=>`<div class="ev ${e.type} ${e.result=='TAMPERED'?'bad':e.result=='VERIFIED'?'good':''}"><b>${e.type}${e.result?' · '+e.result:''}</b> <small>by ${esc(e.actor)}${e.receiver?' → '+esc(e.receiver):''} · ${new Date(e.time*1000).toLocaleString()} · block #${e.index}</small><br><code>${e.hash}</code></div>`).join('')}
+async function chain(){const [r,d]=await j('/api/ledger/verify',{headers:h()});$('chain').innerHTML=d.valid?`<span style="color:var(--ok)">✔ chain valid (${d.blocks} blocks)</span>`:`<span style="color:var(--bad)">✖ broken at block #${d.first_invalid_block}</span>`}
+start();
+</script></body></html>
